@@ -754,7 +754,9 @@ fi
 
 info "Validating Niri configuration..."
 
-niri validate --config "$candidate"
+if ! niri validate --config "$candidate"; then
+    die "Niri rejected the new configuration. $NIRI_CONFIG was left unchanged."
+fi
 publish "$NIRI_CONFIG"
 
 # ============================================================
@@ -837,24 +839,39 @@ fi
 if [[ $DISPLAY_MANAGER == greetd ]]; then
     have agreety || die "Missing agreety"
     id greetd >/dev/null || die "Missing greetd service account"
-    if sudo test -f /etc/greetd/config.toml; then
-        sudo cp -a --backup=numbered /etc/greetd/config.toml /etc/greetd/config.toml.bak
-    fi
-    sudo tee /etc/greetd/config.toml >/dev/null <<'EOF'
+    # Stage on the same filesystem so greetd sees only complete files.
+    (
+        dest=/etc/greetd/config.toml
+        tmp=$(sudo mktemp /etc/greetd/.config.XXXXXXXX)
+        trap 'sudo rm -f -- "$tmp"' EXIT
+        sudo tee "$tmp" >/dev/null <<'EOF'
 [terminal]
 vt = 1
 [default_session]
 command = "agreety --cmd niri-session"
 user = "greetd"
 EOF
-fi
-    for dm in gdm sddm lightdm ly greetd; do
-        if [[ $dm != "$DISPLAY_MANAGER" ]] && systemctl is-enabled --quiet "$dm.service"; then
-            sudo systemctl disable "$dm.service"
+        if sudo test -f "$dest"; then
+            if sudo cmp -s "$tmp" "$dest"; then
+                exit 0
+            fi
+            sudo cp -a --backup=numbered "$dest" "$dest.bak"
         fi
-    done
-    sudo systemctl enable "$DISPLAY_MANAGER.service"
-    sudo systemctl set-default graphical.target
+        sudo chmod 0644 "$tmp"
+        sudo mv -fT "$tmp" "$dest"
+        trap - EXIT
+    )
+fi
+
+# Switch at reboot without stopping the current login session.
+for dm in gdm sddm lightdm ly greetd; do
+    if [[ $dm != "$DISPLAY_MANAGER" ]] && systemctl is-enabled --quiet "$dm.service"; then
+        sudo systemctl disable "$dm.service"
+    fi
+done
+sudo systemctl enable "$DISPLAY_MANAGER.service"
+sudo systemctl set-default graphical.target
+
 printf '\n  Services:\n'
 
 for svc in NetworkManager bluetooth "$DISPLAY_MANAGER"; do
