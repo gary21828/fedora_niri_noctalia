@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fedora 44+ minimal, Noctalia v5. Run as your regular user from a TTY.
 # DISPLAY_MANAGER=gdm (default), sddm or greetd (authenticated console login).
-# INSTALL_STEAM=1 enables RPM Fusion. INSTALL_NERD_FONTS=1 enables che/nerd-fonts.
+# ENABLE_RPM_FUSION=1 enables RPM Fusion. INSTALL_NERD_FONTS=1 enables che/nerd-fonts.
 # Upgrades Fedora, replaces desktop configs with backups and selects graphical boot.
 set -Eeuo pipefail
 
@@ -11,7 +11,7 @@ set -Eeuo pipefail
 
 DISPLAY_MANAGER="${DISPLAY_MANAGER:-gdm}"
 INSTALL_NERD_FONTS="${INSTALL_NERD_FONTS:-0}"
-INSTALL_STEAM="${INSTALL_STEAM:-0}"
+ENABLE_RPM_FUSION="${ENABLE_RPM_FUSION:-0}"
 
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}"
 
@@ -135,7 +135,7 @@ esac
 info "Fedora ${FEDORA_VERSION} detected."
 info "Display manager: ${DISPLAY_MANAGER}."
 [[ "$INSTALL_NERD_FONTS" == "1" ]] && info "Nerd Fonts: enabled"
-[[ "$INSTALL_STEAM" == "1" ]] && info "Steam: enabled"
+[[ "$ENABLE_RPM_FUSION" == "1" ]] && info "RPM Fusion Free and Nonfree: enabled"
 
 # ============================================================
 # sudo authentication
@@ -145,17 +145,17 @@ info "Checking sudo access..."
 
 sudo -v
 trap 'if [[ -n $candidate ]]; then rm -f -- "$candidate"; fi' EXIT
-[[ $INSTALL_STEAM =~ ^[01]$ && $INSTALL_NERD_FONTS =~ ^[01]$ ]] || die "Feature flags must be 0 or 1."
+[[ $ENABLE_RPM_FUSION =~ ^[01]$ && $INSTALL_NERD_FONTS =~ ^[01]$ ]] || die "Feature flags must be 0 or 1."
 sudo dnf upgrade --refresh -y
 
 # ============================================================
 # Optional repositories
 # ============================================================
 
-if [[ "$INSTALL_STEAM" == "1" ]]; then
+if [[ "$ENABLE_RPM_FUSION" == "1" ]]; then
     info "Enabling RPM Fusion (free + nonfree)..."
     sudo dnf install -y \
-        "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm" \
+        "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-${FEDORA_VERSION}.noarch.rpm" \
         "https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-${FEDORA_VERSION}.noarch.rpm"
 fi
 
@@ -244,7 +244,6 @@ WORK_PKGS=(
     btop
     fastfetch
 )
-[[ $INSTALL_STEAM == 0 ]] || sudo dnf install -y steam
 [[ $INSTALL_NERD_FONTS == 0 ]] || sudo dnf install -y nerd-fonts
 info "Installing available workstation extras..."
 sudo dnf install -y --skip-unavailable "${WORK_PKGS[@]}"
