@@ -34,6 +34,12 @@ DISPLAY_MANAGER=sddm INSTALL_STEAM=1 bash niri_noctalia_install.sh
 | `INSTALL_STEAM` | `0` | Set to `1` to enable RPM Fusion free and nonfree and install Steam |
 | `INSTALL_NERD_FONTS` | `0` | Set to `1` to enable the third-party `che/nerd-fonts` COPR and install Nerd Fonts |
 
+## Login and configuration safety
+
+All three login managers use `graphical.target` on the next boot. With greetd, sign in through agreety to start Niri. The installer stages the new greetd configuration before replacing `/etc/greetd/config.toml` and saves a changed previous file as `config.toml.bak`.
+
+If Niri rejects the generated settings, the installer leaves the current Niri configuration in place and stops before switching login managers. Earlier package and desktop settings changes remain in effect.
+
 ## First login
 
 Mod is the Super (Windows) key in a normal Niri session.
