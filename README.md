@@ -22,16 +22,16 @@ After the script reports success, reboot. At the default GDM login screen, selec
 
 ### Options
 
-Set these variables on the installation command. For example, to use SDDM and install Steam, replace the last command above with
+Set these variables on the installation command. For example, to use SDDM and enable RPM Fusion, replace the last command above with
 
 ```bash
-DISPLAY_MANAGER=sddm INSTALL_STEAM=1 bash niri_noctalia_install.sh
+DISPLAY_MANAGER=sddm ENABLE_RPM_FUSION=1 bash niri_noctalia_install.sh
 ```
 
 | Variable | Default | Choices |
 | --- | --- | --- |
 | `DISPLAY_MANAGER` | `gdm` | `gdm` or `sddm` for a graphical session menu, or `greetd` for an authenticated agreety text prompt that launches Niri |
-| `INSTALL_STEAM` | `0` | Set to `1` to enable RPM Fusion free and nonfree and install Steam |
+| `ENABLE_RPM_FUSION` | `0` | Set to `1` to enable the RPM Fusion Free and Nonfree repositories |
 | `INSTALL_NERD_FONTS` | `0` | Set to `1` to enable the third-party `che/nerd-fonts` COPR and install Nerd Fonts |
 
 ## Login and configuration safety
