@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # MangoWM + Noctalia | bash mango_noctalia_install.sh
 # Fedora 45+ minimal, Noctalia v5. Run as your regular user from a TTY.
-# DISPLAY_MANAGER=gdm (default), sddm or greetd (authenticated console login).
-# ENABLE_RPM_FUSION=1 enables RPM Fusion. INSTALL_NERD_FONTS=1 enables che/nerd-fonts.
+# DISPLAY_MANAGER=gdm (default), sddm or greetd (tuigreet console login).
+# ENABLE_RPM_FUSION=1 enables RPM Fusion Free and Nonfree. INSTALL_NERD_FONTS=1 enables che/nerd-fonts.
 # Upgrades Fedora, replaces desktop configs with backups and selects graphical boot.
 set -Eeuo pipefail
 
@@ -11,8 +11,8 @@ set -Eeuo pipefail
 # ============================================================
 
 DISPLAY_MANAGER="${DISPLAY_MANAGER:-gdm}"
-INSTALL_NERD_FONTS="${INSTALL_NERD_FONTS:-0}"
 ENABLE_RPM_FUSION="${ENABLE_RPM_FUSION:-0}"
+INSTALL_NERD_FONTS="${INSTALL_NERD_FONTS:-0}"
 
 CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}"
 
@@ -122,10 +122,21 @@ case "$DISPLAY_MANAGER" in
         ;;
 esac
 
+# Keep an enabled graphical manager when greetd is requested.
+if [[ $DISPLAY_MANAGER == greetd ]]; then
+    for dm in gdm sddm lightdm ly; do
+        if systemctl is-enabled --quiet "$dm.service"; then
+            warn "Keeping enabled $dm instead of greetd."
+            DISPLAY_MANAGER=$dm
+            break
+        fi
+    done
+fi
+
 info "Fedora ${FEDORA_VERSION} detected."
 info "Display manager: ${DISPLAY_MANAGER}."
+
 [[ "$INSTALL_NERD_FONTS" == "1" ]] && info "Nerd Fonts: enabled"
-[[ "$ENABLE_RPM_FUSION" == "1" ]] && info "RPM Fusion Free and Nonfree: enabled"
 
 # ============================================================
 # sudo authentication
@@ -161,46 +172,81 @@ fi
 # Core desktop
 # ============================================================
 
+# Only packages required for a working Mango + Noctalia desktop. Noctalia
+# provides its own lock screen, polkit agent and audio/network/Bluetooth
+# controls, so separate agents and workstation extras are left out.
 CORE_PKGS=(
+    # Compositor and shell
     mango
     noctalia
     mango-contrib
-    grim slurp
-    xdg-utils xdg-user-dirs
-    gnome-keyring gnome-keyring-pam
-    NetworkManager-tui NetworkManager-bluetooth
-    alsa-sof-firmware pavucontrol
-    linux-firmware mesa-libGL
-    udisks2 gvfs-mtp gvfs-smb
-    google-noto-color-emoji-fonts
+    wlr-randr
+
+    # Screenshots and X11 support (Mango is wlroots-based and uses Xwayland)
+    grim
+    slurp
     xorg-x11-server-Xwayland
+
+    # Portals: file choosers, screencast (wlroots) and the Secret Service
     xdg-desktop-portal
     xdg-desktop-portal-gtk
     xdg-desktop-portal-wlr
+    gnome-keyring gnome-keyring-pam
+
+    # Audio
     pipewire
     pipewire-pulseaudio
     pipewire-alsa
     wireplumber
     playerctl
+
+    # Network and Bluetooth
     NetworkManager
     NetworkManager-wifi
-    nm-connection-editor
     bluez
-    brightnessctl
+
+    # Power, brightness and authentication
     upower
+    brightnessctl
     polkit
-    swaylock
+
+    # Clipboard
     wl-clipboard
     cliphist
+
+    # File manager support
     gvfs
+    gvfs-mtp
+    gvfs-smb
+    udisks2
     tumbler
-    adwaita-icon-theme
-    abattis-cantarell-fonts
-    dejavu-sans-fonts
-    jetbrains-mono-fonts
+    nautilus
+    xdg-user-dirs
+    xdg-utils
+
+    # Graphics, firmware and fonts
     mesa-dri-drivers
     mesa-vulkan-drivers
-    fontconfig alacritty nautilus firefox vlc
+    mesa-libGL
+    linux-firmware
+    alsa-sof-firmware
+    fontconfig
+    adwaita-icon-theme
+    jetbrains-mono-fonts
+    google-noto-sans-fonts
+    google-noto-serif-fonts
+    google-noto-sans-cjk-fonts
+    google-noto-serif-cjk-fonts
+    google-noto-color-emoji-fonts
+
+    # Core applications
+    alacritty
+    firefox
+
+    # Command-line tools
+    git
+    vim
+    /usr/bin/curl
 )
 
 # Fedora's TuneD provides the power profile interface on a minimal install.
@@ -208,48 +254,19 @@ if ! rpm -q power-profiles-daemon >/dev/null 2>&1; then
     CORE_PKGS+=(tuned tuned-ppd)
 fi
 
-# Display-manager-specific package.
+# Display-manager-specific packages.
 case "$DISPLAY_MANAGER" in
     gdm|sddm) CORE_PKGS+=("$DISPLAY_MANAGER") ;;
-    greetd)   CORE_PKGS+=(greetd) ;;
+    greetd) CORE_PKGS+=(greetd tuigreet) ;;
+    # Existing lightdm or ly installations need no additional packages.
 esac
 
 info "Installing Mango + Noctalia desktop..."
 
 sudo dnf install -y "${CORE_PKGS[@]}"
 
-# ============================================================
-# Personal workstation software
-# ============================================================
-
-WORK_PKGS=(
-    git
-    /usr/bin/curl
-    wget
-    openssh-clients
-    micro
-    ripgrep
-    fd-find
-    fzf
-    zoxide
-    jq
-    tree
-    zip
-    unzip
-    7zip
-    file-roller
-    kitty
-    foot
-    mousepad
-    evince
-    loupe
-    btop
-    cava wlr-randr kanshi
-    fastfetch
-)
 [[ $INSTALL_NERD_FONTS == 0 ]] || sudo dnf install -y nerd-fonts
-info "Installing available workstation extras..."
-sudo dnf install -y --skip-unavailable "${WORK_PKGS[@]}"
+
 for bin in mango noctalia mmsg Xwayland grim slurp wl-copy wpctl; do
     have "$bin" || die "Missing required command $bin"
 done
@@ -447,12 +464,13 @@ check_bin() {
 check_bin "Mango" mango
 check_bin "Noctalia" noctalia
 check_bin "XWayland" Xwayland
+check_bin "Desktop Portal" /usr/libexec/xdg-desktop-portal
 check_bin "PipeWire" pipewire
 check_bin "WirePlumber" wireplumber
+check_bin "Playerctl" playerctl
 check_bin "Alacritty" alacritty
 check_bin "Nautilus" nautilus
 check_bin "Firefox" firefox
-check_bin "VLC" vlc
 
 if [[ -f /usr/share/wayland-sessions/mango.desktop ]]; then
     printf '  [ok]   %-20s %s\n' "Mango session" "/usr/share/wayland-sessions/mango.desktop"
@@ -471,7 +489,7 @@ fi
 # ============================================================
 
 if [[ $DISPLAY_MANAGER == greetd ]]; then
-    have agreety || die "Missing agreety"
+    have tuigreet || die "Missing tuigreet"
     id greetd >/dev/null || die "Missing greetd service account"
     # Stage on the same filesystem so greetd sees only complete files.
     (
@@ -482,7 +500,7 @@ if [[ $DISPLAY_MANAGER == greetd ]]; then
 [terminal]
 vt = 1
 [default_session]
-command = "agreety --cmd mango"
+command = "tuigreet --cmd mango"
 user = "greetd"
 EOF
         if sudo test -f "$dest"; then
@@ -520,7 +538,7 @@ info "Super+Space opens Control Center. Super+N cycles layouts. Super+Shift+E ex
 info "Mango config: $MANGO_CONFIG"
 
 if [[ "$DISPLAY_MANAGER" == "greetd" ]]; then
-    printf 'Reboot and sign in at the agreety prompt to start Mango.\n' 
+    printf 'Reboot and sign in at the tuigreet prompt to start Mango.\n'
 else
     printf '\nReboot, then select "Mango" in the %s session menu.\n\n' "${DISPLAY_MANAGER^^}"
 fi
