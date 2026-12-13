@@ -173,11 +173,14 @@ fi
 CORE_PKGS=(
     niri
     noctalia
+    # Niri integrates X11 apps through xwayland-satellite. Fedora's package
+    # depends on xorg-x11-server-Xwayland, so Xwayland is pulled in with it.
     xwayland-satellite
-    xorg-x11-server-Xwayland
     xdg-desktop-portal
     xdg-desktop-portal-gtk
     xdg-desktop-portal-gnome
+    # Secret Service provider named in niri-portals.conf
+    gnome-keyring gnome-keyring-pam
     pipewire
     pipewire-pulseaudio
     pipewire-alsa
@@ -197,6 +200,12 @@ CORE_PKGS=(
     tumbler
     xdg-user-dirs
     adwaita-icon-theme
+    google-noto-sans-fonts
+    google-noto-serif-fonts
+    google-noto-sans-cjk-fonts
+    google-noto-serif-cjk-fonts
+    google-noto-color-emoji-fonts
+    linux-firmware alsa-sof-firmware
     abattis-cantarell-fonts
     dejavu-sans-fonts
     jetbrains-mono-fonts
@@ -204,6 +213,11 @@ CORE_PKGS=(
     mesa-vulkan-drivers
     fontconfig alacritty nautilus firefox vlc
 )
+
+# Fedora's TuneD provides the power profile interface on a minimal install.
+if ! rpm -q power-profiles-daemon >/dev/null 2>&1; then
+    CORE_PKGS+=(tuned tuned-ppd)
+fi
 
 # Display-manager-specific package.
 case "$DISPLAY_MANAGER" in
@@ -247,7 +261,7 @@ WORK_PKGS=(
 [[ $INSTALL_NERD_FONTS == 0 ]] || sudo dnf install -y nerd-fonts
 info "Installing available workstation extras..."
 sudo dnf install -y --skip-unavailable "${WORK_PKGS[@]}"
-for bin in niri niri-session noctalia xwayland-satellite; do
+for bin in niri niri-session noctalia xwayland-satellite Xwayland; do
     have "$bin" || die "Missing required command $bin"
 done
 
@@ -263,14 +277,6 @@ write_file "$CONFIG_DIR/fontconfig/fonts.conf" <<EOF
 <?xml version="1.0"?>
 <!DOCTYPE fontconfig SYSTEM "fonts.dtd">
 <fontconfig>
-  <alias>
-    <family>sans-serif</family>
-    <prefer><family>${FONT_NAME}</family></prefer>
-  </alias>
-  <alias>
-    <family>serif</family>
-    <prefer><family>${FONT_NAME}</family></prefer>
-  </alias>
   <alias>
     <family>monospace</family>
     <prefer><family>${FONT_NAME}</family></prefer>
@@ -769,6 +775,10 @@ info "Enabling NetworkManager..."
     else
         sudo systemctl enable NetworkManager.service
     fi
+
+if rpm -q tuned-ppd >/dev/null 2>&1; then
+    sudo systemctl enable tuned.service tuned-ppd.service || warn "Check TuneD power profile services after reboot."
+fi
 
 info "Enabling Bluetooth..."
 
