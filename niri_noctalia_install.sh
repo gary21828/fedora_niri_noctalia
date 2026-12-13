@@ -1,77 +1,8 @@
 #!/usr/bin/env bash
-#
-# Fedora Niri + Noctalia installer
-#
-# Merged from niri_noctalia_install.sh and niri_noctalia_install2.sh,
-# using niri_noctalia_install2.sh as the base and preserving the comments
-# from both scripts.
-#
-# Intended for:
-#   A fresh minimal Fedora installation (Fedora Everything ISO), or an
-#   existing minimal Fedora 44+ system (no desktop environment preinstalled).
-#
-# Target:
-#   Fedora 44+ (niri 25.11+, Noctalia v5)
-#
-# Installs:
-#   Niri
-#   Noctalia v5 (from the official Fedora 44+ repositories)
-#   XWayland Satellite + XWayland
-#   XDG Desktop Portals
-#   PipeWire / WirePlumber
-#   NetworkManager (including Wi-Fi)
-#   Bluetooth
-#   Brightness control
-#   Screen locking
-#   Media controls
-#
-# Applications / utilities:
-#   Firefox
-#   Nautilus (GNOME Files) with File Roller (archive support)
-#   Alacritty, Kitty and Foot terminals
-#   Mousepad, Evince, Loupe, VLC
-#   Git, curl, wget, OpenSSH
-#   micro, ripgrep, fd, fzf, zoxide, jq, tree
-#   zip / unzip / 7zip
-#   pavucontrol, btop, fastfetch
-#
-# Optional components (enabled through environment variables):
-#   Nerd Fonts (che/nerd-fonts COPR)
-#   Steam (RPM Fusion)
-#
-# The script:
-#   - is intended to be run as a normal user
-#   - uses sudo when root privileges are needed
-#   - backs up an existing Niri config
-#   - does not overwrite your monitor configuration
-#   - creates your screenshot directory
-#   - enables NetworkManager, Bluetooth, seatd and the chosen display manager
-#   - only writes Noctalia blur rules if your niri supports them (>= 26.04)
-#   - validates the Niri configuration before finishing
-#
-# Usage:
-#   chmod +x niri_noctalia_install2.sh
-#   ./niri_noctalia_install2.sh
-#
-# Options (environment variables):
-#
-#   DISPLAY_MANAGER=gdm|sddm|greetd   Display manager to install and enable.
-#                                    Default is gdm. Example:
-#
-#                                    DISPLAY_MANAGER=sddm ./niri_noctalia_install2.sh
-#
-#   INSTALL_NERD_FONTS=1              Enable che/nerd-fonts COPR and install nerd-fonts
-#   INSTALL_STEAM=1                   Enable RPM Fusion and install steam
-#
-# Example:
-#   DISPLAY_MANAGER=greetd INSTALL_NERD_FONTS=1 ./niri_noctalia_install2.sh
-#
-# After installation:
-#   reboot
-#
-# Then select "Niri" from the display manager session selector
-# (with greetd, niri-session is started directly instead).
-
+# Fedora 44+ minimal, Noctalia v5. Run as your regular user from a TTY.
+# DISPLAY_MANAGER=gdm (default), sddm or greetd (authenticated console login).
+# INSTALL_STEAM=1 enables RPM Fusion. INSTALL_NERD_FONTS=1 enables che/nerd-fonts.
+# Upgrades Fedora, replaces desktop configs with backups and selects graphical boot.
 set -Eeuo pipefail
 
 # ============================================================
@@ -87,8 +18,6 @@ CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}"
 NIRI_DIR="$CONFIG_DIR/niri"
 NIRI_CONFIG="$NIRI_DIR/config.kdl"
 
-ENV_DIR="$CONFIG_DIR/environment.d"
-ENV_FILE="$ENV_DIR/10-niri.conf"
 
 FONT_NAME="JetBrains Mono"
 
@@ -113,28 +42,31 @@ have() {
     command -v "$1" >/dev/null 2>&1
 }
 
-sudo_cmd() {
-    if [[ $EUID -eq 0 ]]; then
-        "$@"
-    else
-        sudo "$@"
+candidate=""
+publish() {
+    local dest=$1
+    [[ ! -L $dest ]] || die "Refusing to replace symlink $dest"
+    if [[ -e $dest ]]; then
+        [[ -f $dest ]] || die "Expected regular file at $dest"
+        if cmp -s "$candidate" "$dest"; then
+            rm -f -- "$candidate"
+            candidate=""
+            return
+        fi
+        cp -p --backup=numbered -- "$dest" "$dest.bak"
+        printf 'Previous configuration saved to %s.bak\n' "$dest"
     fi
+    mv -fT -- "$candidate" "$dest"
+    candidate=""
 }
 
-backup() {
-    local file="$1"
-
-    [[ -e "$file" ]] || return 0
-
-    local timestamp
-    timestamp="$(date '+%Y%m%d-%H%M%S')"
-
-    cp -a "$file" "${file}.backup-${timestamp}"
-
-    info "Backup created:"
-    printf '    %s\n' "${file}.backup-${timestamp}"
+write_file() {
+    local dest=$1
+    mkdir -p "$(dirname "$dest")"
+    candidate=$(mktemp "$dest.XXXXXXXX")
+    cat > "$candidate"
+    publish "$dest"
 }
-
 # Noctalia publishes blur regions via niri's background-effect support,
 # which was introduced in niri 26.04. Older niri rejects those layer-rules
 # during validation, so they are only written when supported.
@@ -150,7 +82,7 @@ niri_blur_supported() {
 }
 
 # Print the failing command and line number before set -e exits.
-trap 'rc=$?; printf "\nERROR: command failed (exit %s) near line %s: %s\n" "$rc" "$LINENO" "$BASH_COMMAND" >&2' ERR
+trap 'printf "Failed at line %s (exit %s)\n" "$LINENO" "$?" >&2' ERR
 
 # ============================================================
 # Safety checks
@@ -212,23 +144,9 @@ info "Display manager: ${DISPLAY_MANAGER}."
 info "Checking sudo access..."
 
 sudo -v
-
-# Keep sudo authentication alive while the script runs.
-(
-    while true; do
-        sudo -n true
-        sleep 50
-        kill -0 "$$" 2>/dev/null || exit
-    done
-) 2>/dev/null &
-
-SUDO_KEEPALIVE_PID=$!
-
-cleanup() {
-    kill "$SUDO_KEEPALIVE_PID" 2>/dev/null || true
-}
-
-trap cleanup EXIT
+trap 'if [[ -n $candidate ]]; then rm -f -- "$candidate"; fi' EXIT
+[[ $INSTALL_STEAM =~ ^[01]$ && $INSTALL_NERD_FONTS =~ ^[01]$ ]] || die "Feature flags must be 0 or 1."
+sudo dnf upgrade --refresh -y
 
 # ============================================================
 # Optional repositories
@@ -236,24 +154,17 @@ trap cleanup EXIT
 
 if [[ "$INSTALL_STEAM" == "1" ]]; then
     info "Enabling RPM Fusion (free + nonfree)..."
-    sudo_cmd dnf install -y \
+    sudo dnf install -y \
         "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm" \
-        "https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-$(rpm -E %fedora).noarch.rpm" \
-        || warn "RPM Fusion install failed; continuing."
+        "https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-${FEDORA_VERSION}.noarch.rpm"
 fi
 
 if [[ "$INSTALL_NERD_FONTS" == "1" ]]; then
     info "Enabling che/nerd-fonts COPR..."
-    sudo_cmd dnf copr enable che/nerd-fonts -y || warn "Failed to enable nerd-fonts COPR."
+    sudo dnf install -y dnf5-plugins
+    sudo dnf copr enable che/nerd-fonts -y
 fi
 
-# ============================================================
-# Update Fedora
-# ============================================================
-
-info "Updating Fedora..."
-
-sudo_cmd dnf upgrade --refresh -y
 
 # ============================================================
 # Core desktop
@@ -276,10 +187,8 @@ CORE_PKGS=(
     NetworkManager-wifi
     nm-connection-editor
     bluez
-    bluez-tools
     brightnessctl
     upower
-    power-profiles-daemon
     polkit
     swaylock
     wl-clipboard
@@ -293,7 +202,7 @@ CORE_PKGS=(
     jetbrains-mono-fonts
     mesa-dri-drivers
     mesa-vulkan-drivers
-    seatd
+    fontconfig alacritty nautilus firefox vlc
 )
 
 # Display-manager-specific package.
@@ -304,7 +213,7 @@ esac
 
 info "Installing Niri + Noctalia desktop..."
 
-sudo_cmd dnf install -y "${CORE_PKGS[@]}"
+sudo dnf install -y "${CORE_PKGS[@]}"
 
 # ============================================================
 # Personal workstation software
@@ -312,7 +221,7 @@ sudo_cmd dnf install -y "${CORE_PKGS[@]}"
 
 WORK_PKGS=(
     git
-    curl
+    /usr/bin/curl
     wget
     openssh-clients
     micro
@@ -325,30 +234,24 @@ WORK_PKGS=(
     zip
     unzip
     7zip
-    firefox
-    nautilus
     file-roller
-    alacritty
     kitty
     foot
     mousepad
     evince
     loupe
-    vlc
     pavucontrol
     btop
     fastfetch
 )
+[[ $INSTALL_STEAM == 0 ]] || sudo dnf install -y steam
+[[ $INSTALL_NERD_FONTS == 0 ]] || sudo dnf install -y nerd-fonts
+info "Installing available workstation extras..."
+sudo dnf install -y --skip-unavailable "${WORK_PKGS[@]}"
+for bin in niri niri-session noctalia xwayland-satellite; do
+    have "$bin" || die "Missing required command $bin"
+done
 
-# Nautilus is the file manager used by the Niri keybindings, so Thunar and
-# its archive plugin are intentionally not installed.
-
-[[ "$INSTALL_STEAM" == "1" ]] && WORK_PKGS+=(steam)
-[[ "$INSTALL_NERD_FONTS" == "1" ]] && WORK_PKGS+=(nerd-fonts)
-
-info "Installing workstation software..."
-
-sudo_cmd dnf install -y "${WORK_PKGS[@]}"
 
 # ============================================================
 # Font configuration
@@ -357,7 +260,7 @@ sudo_cmd dnf install -y "${WORK_PKGS[@]}"
 info "Configuring preferred font (JetBrains Mono)..."
 
 mkdir -p "$CONFIG_DIR/fontconfig"
-cat > "$CONFIG_DIR/fontconfig/fonts.conf" <<EOF
+write_file "$CONFIG_DIR/fontconfig/fonts.conf" <<EOF
 <?xml version="1.0"?>
 <!DOCTYPE fontconfig SYSTEM "fonts.dtd">
 <fontconfig>
@@ -377,7 +280,7 @@ cat > "$CONFIG_DIR/fontconfig/fonts.conf" <<EOF
 EOF
 
 mkdir -p "$CONFIG_DIR/alacritty"
-cat > "$CONFIG_DIR/alacritty/alacritty.toml" <<EOF
+write_file "$CONFIG_DIR/alacritty/alacritty.toml" <<EOF
 [font]
 size = 11.0
 
@@ -399,18 +302,17 @@ style = "Bold Italic"
 EOF
 
 mkdir -p "$CONFIG_DIR/kitty"
-cat > "$CONFIG_DIR/kitty/kitty.conf" <<EOF
+write_file "$CONFIG_DIR/kitty/kitty.conf" <<EOF
 font_family ${FONT_NAME}
 font_size 11.0
 EOF
 
 mkdir -p "$CONFIG_DIR/foot"
-cat > "$CONFIG_DIR/foot/foot.ini" <<EOF
+write_file "$CONFIG_DIR/foot/foot.ini" <<EOF
 [main]
 font=${FONT_NAME}:size=11
 EOF
 
-fc-cache -f >/dev/null
 info "Font configuration applied."
 
 # ============================================================
@@ -424,26 +326,6 @@ xdg-user-dirs-update
 mkdir -p "$HOME/Pictures/Screenshots"
 
 # ============================================================
-# Wayland environment
-# ============================================================
-
-info "Configuring Wayland environment..."
-
-mkdir -p "$ENV_DIR"
-
-cat > "$ENV_FILE" <<'EOF'
-#
-# Wayland environment
-#
-
-MOZ_ENABLE_WAYLAND=1
-ELECTRON_OZONE_PLATFORM_HINT=auto
-QT_QPA_PLATFORM=wayland;xcb
-SDL_VIDEODRIVER=wayland
-CLUTTER_BACKEND=wayland
-EOF
-
-# ============================================================
 # Niri configuration
 # ============================================================
 
@@ -451,9 +333,9 @@ info "Configuring Niri..."
 
 mkdir -p "$NIRI_DIR"
 
-backup "$NIRI_CONFIG"
+candidate=$(mktemp "$NIRI_DIR/.config.XXXXXXXX.kdl")
 
-cat > "$NIRI_CONFIG" <<'EOF'
+cat > "$candidate" <<'EOF'
 //
 // Niri + Noctalia
 //
@@ -536,7 +418,7 @@ screenshot-path "~/Pictures/Screenshots/Screenshot from %Y-%m-%d %H-%M-%S.png"
 //
 
 window-rule {
-    match app-id=r#"firefox$" title=r#"^Picture-in-Picture$"#
+    match app-id=r#"firefox$"# title=r#"^Picture-in-Picture$"#
     open-floating true
 }
 
@@ -845,7 +727,7 @@ binds {
 EOF
 
 if niri_blur_supported; then
-    cat >> "$NIRI_CONFIG" <<'EOF'
+    cat >> "$candidate" <<'EOF'
 
 //
 // Noctalia surfaces: disable client-requested blur and xray.
@@ -872,14 +754,8 @@ fi
 
 info "Validating Niri configuration..."
 
-if niri validate; then
-    info "Niri configuration is valid."
-else
-    warn "Niri configuration validation failed."
-    warn "The configuration has been written to:"
-    warn "    $NIRI_CONFIG"
-    exit 1
-fi
+niri validate --config "$candidate"
+publish "$NIRI_CONFIG"
 
 # ============================================================
 # Enable system services
@@ -887,44 +763,16 @@ fi
 
 info "Enabling NetworkManager..."
 
-sudo_cmd systemctl enable --now NetworkManager
+    if systemctl is-active --quiet systemd-networkd.service || systemctl is-enabled --quiet systemd-networkd.service; then
+        warn "Keeping systemd-networkd. Network controls may require a manual migration."
+    else
+        sudo systemctl enable NetworkManager.service
+    fi
 
 info "Enabling Bluetooth..."
 
-sudo_cmd systemctl enable --now bluetooth || warn "Bluetooth service enable failed (may not be available)."
+sudo systemctl enable --now bluetooth || warn "Bluetooth service enable failed (may not be available)."
 
-info "Enabling seatd..."
-
-sudo_cmd systemctl enable --now seatd
-
-case "$DISPLAY_MANAGER" in
-    gdm|sddm)
-        other_dm=""
-        [[ "$DISPLAY_MANAGER" == "gdm" ]] && other_dm="sddm"
-        [[ "$DISPLAY_MANAGER" == "sddm" ]] && other_dm="gdm"
-
-        if [[ -n "$other_dm" ]] && systemctl is-enabled "$other_dm" >/dev/null 2>&1; then
-            info "Disabling $other_dm (replaced by $DISPLAY_MANAGER)..."
-            sudo_cmd systemctl disable "$other_dm" || true
-        fi
-
-        # Do not immediately switch display managers while the current
-        # session is running. The new display manager is used after reboot.
-        sudo_cmd systemctl enable "$DISPLAY_MANAGER"
-        ;;
-    greetd)
-        info "Configuring greetd..."
-        sudo_cmd mkdir -p /etc/greetd
-        sudo_cmd tee /etc/greetd/config.toml >/dev/null <<EOF
-[default_session]
-command = "niri-session"
-user = "$(whoami)"
-EOF
-        sudo_cmd systemctl enable greetd
-        sudo_cmd systemctl set-default graphical.target
-        sudo_cmd loginctl enable-linger "$(whoami)" || warn "Could not enable linger."
-        ;;
-esac
 
 # ============================================================
 # Enable PipeWire user services
@@ -932,20 +780,12 @@ esac
 
 info "Enabling PipeWire user services..."
 
-if systemctl --user enable pipewire.service pipewire-pulse.service wireplumber.service; then
+if systemctl --user enable pipewire.socket pipewire-pulse.socket wireplumber.service; then
     info "PipeWire user services enabled."
 else
     warn "Could not enable PipeWire user services (no user session bus?)."
     warn "Fedora presets enable them automatically on your next login."
 fi
-
-# ============================================================
-# Final font cache
-# ============================================================
-
-info "Refreshing font cache..."
-
-fc-cache -f
 
 # ============================================================
 # Final checks
@@ -985,15 +825,6 @@ else
     FAILED=1
 fi
 
-printf '\n  Services:\n'
-
-for svc in NetworkManager bluetooth seatd "$DISPLAY_MANAGER"; do
-    state="$(systemctl is-enabled "$svc" 2>/dev/null || true)"
-    printf '  %-8s %-16s %s\n' "" "$svc" "${state:-unknown}"
-done
-
-printf '\n'
-
 if (( FAILED )); then
     warn "Some components are missing. Review the output above."
     exit 1
@@ -1003,10 +834,40 @@ fi
 # Finished
 # ============================================================
 
+if [[ $DISPLAY_MANAGER == greetd ]]; then
+    have agreety || die "Missing agreety"
+    id greetd >/dev/null || die "Missing greetd service account"
+    if sudo test -f /etc/greetd/config.toml; then
+        sudo cp -a --backup=numbered /etc/greetd/config.toml /etc/greetd/config.toml.bak
+    fi
+    sudo tee /etc/greetd/config.toml >/dev/null <<'EOF'
+[terminal]
+vt = 1
+[default_session]
+command = "agreety --cmd niri-session"
+user = "greetd"
+EOF
+fi
+    for dm in gdm sddm lightdm ly greetd; do
+        if [[ $dm != "$DISPLAY_MANAGER" ]] && systemctl is-enabled --quiet "$dm.service"; then
+            sudo systemctl disable "$dm.service"
+        fi
+    done
+    sudo systemctl enable "$DISPLAY_MANAGER.service"
+    sudo systemctl set-default graphical.target
+printf '\n  Services:\n'
+
+for svc in NetworkManager bluetooth "$DISPLAY_MANAGER"; do
+    state="$(systemctl is-enabled "$svc" 2>/dev/null || true)"
+    printf '  %-8s %-16s %s\n' "" "$svc" "${state:-unknown}"
+done
+
+printf '\n'
+
 info "Setup complete."
 
 if [[ "$DISPLAY_MANAGER" == "greetd" ]]; then
-    printf '\nReboot. greetd will start the Niri session automatically.\n\n'
+    printf 'Reboot and sign in at the agreety prompt to start Niri.\n' 
 else
     printf '\nReboot, then select "Niri" in the %s session menu.\n\n' "${DISPLAY_MANAGER^^}"
 fi
