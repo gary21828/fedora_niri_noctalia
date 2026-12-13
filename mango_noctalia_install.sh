@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # MangoWM + Noctalia | bash mango_noctalia_install.sh
 # Fedora 45+ minimal, Noctalia v5. Run as your regular user from a TTY.
-# DISPLAY_MANAGER=gdm (default), sddm or greetd (tuigreet console login).
+# Login via greetd + tuigreet. Use --login-only to switch an existing installation.
 # ENABLE_RPM_FUSION=1 enables RPM Fusion Free and Nonfree. INSTALL_NERD_FONTS=1 enables che/nerd-fonts.
 # Upgrades Fedora, replaces desktop configs with backups and selects graphical boot.
 set -Eeuo pipefail
@@ -10,7 +10,10 @@ set -Eeuo pipefail
 # Configuration
 # ============================================================
 
-DISPLAY_MANAGER="${DISPLAY_MANAGER:-gdm}"
+if (( $# > 1 )) || [[ $# == 1 && $1 != --login-only ]]; then
+    echo "Usage: bash $0 [--login-only]" >&2
+    exit 2
+fi
 ENABLE_RPM_FUSION="${ENABLE_RPM_FUSION:-0}"
 INSTALL_NERD_FONTS="${INSTALL_NERD_FONTS:-0}"
 
@@ -115,26 +118,8 @@ if (( FEDORA_VERSION < 45 )); then
     exit 1
 fi
 
-case "$DISPLAY_MANAGER" in
-    gdm|sddm|greetd) ;;
-    *)
-        die "DISPLAY_MANAGER must be 'gdm', 'sddm' or 'greetd' (got '${DISPLAY_MANAGER}')."
-        ;;
-esac
-
-# Keep an enabled graphical manager when greetd is requested.
-if [[ $DISPLAY_MANAGER == greetd ]]; then
-    for dm in gdm sddm lightdm ly; do
-        if systemctl is-enabled --quiet "$dm.service"; then
-            warn "Keeping enabled $dm instead of greetd."
-            DISPLAY_MANAGER=$dm
-            break
-        fi
-    done
-fi
-
 info "Fedora ${FEDORA_VERSION} detected."
-info "Display manager: ${DISPLAY_MANAGER}."
+info "Login via greetd and tuigreet."
 
 [[ "$INSTALL_NERD_FONTS" == "1" ]] && info "Nerd Fonts: enabled"
 
@@ -146,9 +131,67 @@ info "Display manager: ${DISPLAY_MANAGER}."
 info "Checking sudo access..."
 
 sudo -v
+# Only affect these DNF transactions. Keep GNOME Keyring and portal support.
+exclusions=(--exclude=gdm --exclude=gnome-shell --exclude=gnome-session --exclude=gnome-session-wayland-session)
+install_packages() {
+    sudo dnf install -y "${exclusions[@]}" "$@"
+}
+
+configure_login() {
+    local dm previous=""
+    have mango || die "Missing mango. Run the full installer first."
+    have tuigreet || die "Missing tuigreet"
+    id greetd >/dev/null || die "Missing greetd service account"
+    # Stage on the same filesystem so greetd sees only complete files.
+    (
+        dest=/etc/greetd/config.toml
+        tmp=$(sudo mktemp /etc/greetd/.config.XXXXXXXX)
+        trap 'sudo rm -f -- "$tmp"' EXIT
+        sudo tee "$tmp" >/dev/null <<'EOF'
+[terminal]
+vt = 1
+[default_session]
+command = "tuigreet --cmd mango"
+user = "greetd"
+EOF
+        if sudo test -f "$dest"; then
+            if sudo cmp -s "$tmp" "$dest"; then
+                exit 0
+            fi
+            sudo cp -a --backup=numbered "$dest" "$dest.bak"
+        fi
+        sudo chmod 0644 "$tmp"
+        sudo mv -fT "$tmp" "$dest"
+        trap - EXIT
+    )
+
+    for dm in gdm sddm lightdm ly; do
+        if systemctl is-enabled --quiet "$dm.service"; then
+            previous=$dm
+            sudo systemctl disable "$dm.service"
+            break
+        fi
+    done
+    if ! sudo systemctl enable greetd.service; then
+        if [[ -n $previous ]]; then
+            sudo systemctl enable "$previous.service" || warn "Could not restore $previous."
+        fi
+        die "Failed to enable greetd. Check the login service before rebooting."
+    fi
+    sudo systemctl set-default graphical.target
+    info "Reboot when ready. Sign in through tuigreet to start mango."
+}
+
+if [[ ${1:-} == --login-only ]]; then
+    have mango || die "Missing mango. Run the full installer first."
+    install_packages greetd tuigreet
+    configure_login
+    exit 0
+fi
+
 trap 'if [[ -n $candidate ]]; then rm -f -- "$candidate"; fi' EXIT
 [[ $ENABLE_RPM_FUSION =~ ^[01]$ && $INSTALL_NERD_FONTS =~ ^[01]$ ]] || die "Feature flags must be 0 or 1."
-sudo dnf upgrade --refresh -y
+sudo dnf upgrade --refresh -y "${exclusions[@]}"
 
 # ============================================================
 # Optional repositories
@@ -156,14 +199,14 @@ sudo dnf upgrade --refresh -y
 
 if [[ "$ENABLE_RPM_FUSION" == "1" ]]; then
     info "Enabling RPM Fusion (free + nonfree)..."
-    sudo dnf install -y \
+    install_packages \
         "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-${FEDORA_VERSION}.noarch.rpm" \
         "https://mirrors.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-${FEDORA_VERSION}.noarch.rpm"
 fi
 
 if [[ "$INSTALL_NERD_FONTS" == "1" ]]; then
     info "Enabling che/nerd-fonts COPR..."
-    sudo dnf install -y dnf5-plugins
+    install_packages dnf5-plugins
     sudo dnf copr enable che/nerd-fonts -y
 fi
 
@@ -254,18 +297,13 @@ if ! rpm -q power-profiles-daemon >/dev/null 2>&1; then
     CORE_PKGS+=(tuned tuned-ppd)
 fi
 
-# Display-manager-specific packages.
-case "$DISPLAY_MANAGER" in
-    gdm|sddm) CORE_PKGS+=("$DISPLAY_MANAGER") ;;
-    greetd) CORE_PKGS+=(greetd tuigreet) ;;
-    # Existing lightdm or ly installations need no additional packages.
-esac
+CORE_PKGS+=(greetd tuigreet)
 
 info "Installing Mango + Noctalia desktop..."
 
-sudo dnf install -y "${CORE_PKGS[@]}"
+install_packages "${CORE_PKGS[@]}"
 
-[[ $INSTALL_NERD_FONTS == 0 ]] || sudo dnf install -y nerd-fonts
+[[ $INSTALL_NERD_FONTS == 0 ]] || install_packages nerd-fonts
 
 for bin in mango noctalia mmsg Xwayland grim slurp wl-copy wpctl; do
     have "$bin" || die "Missing required command $bin"
@@ -488,57 +526,4 @@ fi
 # Finished
 # ============================================================
 
-if [[ $DISPLAY_MANAGER == greetd ]]; then
-    have tuigreet || die "Missing tuigreet"
-    id greetd >/dev/null || die "Missing greetd service account"
-    # Stage on the same filesystem so greetd sees only complete files.
-    (
-        dest=/etc/greetd/config.toml
-        tmp=$(sudo mktemp /etc/greetd/.config.XXXXXXXX)
-        trap 'sudo rm -f -- "$tmp"' EXIT
-        sudo tee "$tmp" >/dev/null <<'EOF'
-[terminal]
-vt = 1
-[default_session]
-command = "tuigreet --cmd mango"
-user = "greetd"
-EOF
-        if sudo test -f "$dest"; then
-            if sudo cmp -s "$tmp" "$dest"; then
-                exit 0
-            fi
-            sudo cp -a --backup=numbered "$dest" "$dest.bak"
-        fi
-        sudo chmod 0644 "$tmp"
-        sudo mv -fT "$tmp" "$dest"
-        trap - EXIT
-    )
-fi
-
-# Switch at reboot without stopping the current login session.
-for dm in gdm sddm lightdm ly greetd; do
-    if [[ $dm != "$DISPLAY_MANAGER" ]] && systemctl is-enabled --quiet "$dm.service"; then
-        sudo systemctl disable "$dm.service"
-    fi
-done
-sudo systemctl enable "$DISPLAY_MANAGER.service"
-sudo systemctl set-default graphical.target
-
-printf '\n  Services:\n'
-
-for svc in NetworkManager bluetooth "$DISPLAY_MANAGER"; do
-    state="$(systemctl is-enabled "$svc" 2>/dev/null || true)"
-    printf '  %-8s %-16s %s\n' "" "$svc" "${state:-unknown}"
-done
-
-printf '\n'
-
-info "Setup complete. Super+T opens Alacritty, Super+S opens the launcher."
-info "Super+Space opens Control Center. Super+N cycles layouts. Super+Shift+E exits."
-info "Mango config: $MANGO_CONFIG"
-
-if [[ "$DISPLAY_MANAGER" == "greetd" ]]; then
-    printf 'Reboot and sign in at the tuigreet prompt to start Mango.\n'
-else
-    printf '\nReboot, then select "Mango" in the %s session menu.\n\n' "${DISPLAY_MANAGER^^}"
-fi
+configure_login
