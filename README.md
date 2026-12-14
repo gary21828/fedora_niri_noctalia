@@ -2,6 +2,8 @@
 
 [niri_noctalia_install.sh](niri_noctalia_install.sh) sets up the Niri Wayland compositor and Noctalia v5 on a fresh Fedora 44 or newer Minimal installation. It includes Alacritty, Nautilus, Firefox, VLC, PipeWire, WirePlumber and XWayland support.
 
+[mango_noctalia_install.sh](mango_noctalia_install.sh) sets up Mango with Noctalia on Fedora 45 or newer. Both installers use `greetd` with `tuigreet` for login.
+
 ## Before you install
 
 Start from a local text console with internet access and a regular account that can use `sudo`. The script requires a DNF-based Fedora installation.
@@ -18,31 +20,44 @@ less niri_noctalia_install.sh
 bash niri_noctalia_install.sh
 ```
 
-After the script reports success, reboot. At the default GDM login screen, select your user, choose **Niri** from the session menu and sign in.
+For Mango, download and review `mango_noctalia_install.sh` instead, then run `bash mango_noctalia_install.sh`.
+
+After a successful install, reboot and sign in at the tuigreet text prompt. The Niri installer starts `niri-session`; the Mango installer starts `mango`.
 
 ### Options
 
-Set these variables on the installation command. For example, to use SDDM and enable RPM Fusion, replace the last command above with
+Set these variables for a full installation. For example, to enable RPM Fusion:
 
 ```bash
-DISPLAY_MANAGER=sddm ENABLE_RPM_FUSION=1 bash niri_noctalia_install.sh
+ENABLE_RPM_FUSION=1 bash niri_noctalia_install.sh
 ```
 
 | Variable | Default | Choices |
 | --- | --- | --- |
-| `DISPLAY_MANAGER` | `gdm` | `gdm` or `sddm` for a graphical session menu, or `greetd` for an authenticated agreety text prompt that launches Niri |
 | `ENABLE_RPM_FUSION` | `0` | Set to `1` to enable the RPM Fusion Free and Nonfree repositories |
 | `INSTALL_NERD_FONTS` | `0` | Set to `1` to enable the third-party `che/nerd-fonts` COPR and install Nerd Fonts |
 
+## Switch an existing installation to tuigreet
+
+Run the matching script as your regular user, from a local text console. Use the Niri command if `niri-session` is already installed (Fedora 44+), or the Mango command if `mango` is already installed (Fedora 45+):
+
+```bash
+bash niri_noctalia_install.sh --login-only
+# Or, for an existing Mango desktop:
+bash mango_noctalia_install.sh --login-only
+```
+
+`--login-only` installs greetd and tuigreet and changes the system-wide login setup for the next boot. It skips the full system upgrade and does not reinstall the compositor or rewrite its desktop config. Run only the command for the session you want to start by default: both scripts use the same `/etc/greetd/config.toml`, so the last successful run determines the default session.
+
 ## Login and configuration safety
 
-All three login managers use `graphical.target` on the next boot. With greetd, sign in through agreety to start Niri. The installer stages the new greetd configuration before replacing `/etc/greetd/config.toml` and saves a changed previous file as `config.toml.bak`.
+Both the full install and `--login-only` enable `greetd.service` and set `graphical.target` for the next boot. They can disable the previous display manager. Before replacing an existing greetd config, the script saves a changed file as `/etc/greetd/config.toml.bak`; earlier backups are numbered. Keep a working text console available before rebooting.
 
-If Niri rejects the generated settings, the installer leaves the current Niri configuration in place and stops before switching login managers. Earlier package and desktop settings changes remain in effect.
+On a full Niri install, if Niri rejects the generated settings, the installer leaves the current Niri configuration in place and stops before switching login managers. Earlier package and desktop settings changes remain in effect.
 
 ## First login
 
-Mod is the Super (Windows) key in a normal Niri session.
+These shortcuts are for Niri. Mod is the Super (Windows) key by default.
 
 | Shortcut | Action |
 | --- | --- |
@@ -61,13 +76,12 @@ Mod is the Super (Windows) key in a normal Niri session.
 If the login screen fails or the session immediately closes, press **Ctrl + Alt + F3**, sign in and run
 
 ```bash
-niri validate
 systemctl get-default
-systemctl status display-manager.service
-journalctl -b -u gdm -u sddm -u greetd --no-pager
+systemctl status greetd.service
+journalctl -b -u greetd.service --no-pager
 ```
 
-The expected boot target is `graphical.target`. To test Niri directly from a local console, run `niri-session` as your regular user.
+The expected boot target is `graphical.target`. From a local console, run `niri-session` for Niri or `mango` for Mango as your regular user to test the session directly. If the login switch failed, check which service is enabled and review `/etc/greetd/config.toml.bak` before rebooting or restoring anything.
 
 The installer validates the new Niri configuration before replacing the current one. If you need to recover previous settings, review `~/.config/niri/config.kdl.bak` before restoring it. If you set `XDG_CONFIG_HOME`, look under that directory instead.
 
